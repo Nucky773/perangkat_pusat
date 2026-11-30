@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Absensi Barcode</title>
+<style>
+:root{--bg:#f4f6f5;--card:#fff;--text:#17201d;--muted:#64706c;--line:#dfe5e3;--accent:#0f766e;--on:#fff;--ok:#15803d;--bad:#b91c1c}
+:root[data-theme="dark"]{--bg:#0f1413;--card:#19201e;--text:#edf3f1;--muted:#98a5a1;--line:#2b3532;--accent:#2dd4bf;--on:#08201d;--ok:#4ade80;--bad:#f87171}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);color:var(--text);font:16px/1.5 system-ui,Roboto,sans-serif;padding-bottom:calc(90px + env(safe-area-inset-bottom))}
+main{max-width:640px;margin:0 auto;padding:16px}
+h1{font-size:25px;margin-bottom:12px}
+h2{font-size:18px;margin:4px 0 8px}
+button,input{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;min-width:44px;padding:8px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);cursor:pointer;transition:transform .12s}
+button:active{transform:scale(.97)}
+input{width:100%;min-height:48px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+label{display:block;font-size:14px;color:var(--muted);margin:10px 0 4px}
+.primary{background:var(--accent);border-color:var(--accent);color:var(--on);font-weight:600}
+.danger{color:var(--bad)}
+.full{width:100%;margin-top:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.row>*{flex:1}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px;overflow-wrap:anywhere}
+.sub{color:var(--muted);font-size:14px}
+video{width:100%;aspect-ratio:3/4;max-height:48vh;object-fit:cover;background:#000;border-radius:16px;display:block}
+#cam{position:relative}
+#cam::after{content:"";position:absolute;left:8%;right:8%;top:50%;height:2px;background:#f43f5e}
+#result{min-height:60px;margin:10px 0;padding:12px;border-radius:14px;border:2px solid var(--line);text-align:center;font-weight:600;overflow-wrap:anywhere}
+#result.ok{border-color:var(--ok);color:var(--ok)}
+#result.bad{border-color:var(--bad);color:var(--bad)}
+canvas{width:100%;height:auto;background:#fff;border-radius:8px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom));z-index:3}
+nav button{flex:1;border:0;background:none;color:var(--muted);font-size:13px;padding:6px 2px}
+nav button.on{color:var(--accent);font-weight:700}
+dialog{width:min(94vw,480px);max-height:90vh;margin:auto;padding:16px;border:0;border-radius:18px;background:var(--bg);color:var(--text)}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+#toast{position:fixed;left:16px;right:16px;top:12px;max-width:420px;margin:0 auto;padding:12px;border-radius:12px;background:var(--text);color:var(--bg);text-align:center;opacity:0;pointer-events:none;transition:opacity .25s;z-index:9}
+#toast.show{opacity:1}
+#printArea{display:none}
+[hidden]{display:none!important}
+@media print{
+  body{background:#fff;color:#000;padding:0}
+  body>:not(#printArea){display:none!important}
+  #printArea{display:grid;grid-template-columns:1fr 1fr;gap:6mm}
+  #printArea img{width:100%;border:1px dashed #999;break-inside:avoid}
+  @page{margin:10mm}
+}
+</style>
+</head>
+<body>
+<main>
+  <section id="v-scan">
+    <h1>Absensi</h1>
+    <div class="sub" id="today"></div>
+    <div id="cam" hidden><video id="video" autoplay muted playsinline></video></div>
+    <button class="full primary" id="camBtn">Mulai kamera</button>
+    <div id="result" role="status">Siap memindai</div>
+    <form id="manual">
+      <label for="manualId">Input ID manual</label>
+      <input id="manualId" autocomplete="off" autocapitalize="characters" required>
+      <button class="full">Catat hadir</button>
+    </form>
+  </section>
+
+  <section id="v-members" hidden>
+    <h1>Anggota</h1>
+    <button class="full primary" id="addBtn">Tambah anggota</button>
+    <button class="full" id="printAll">Cetak semua barcode</button>
+    <label for="find">Cari nama, ID, atau kelas</label>
+    <input id="find" type="search">
+    <div id="memberList" style="margin-top:12px"></div>
+  </section>
+
+  <section id="v-report" hidden>
+    <h1>Rekap</h1>
+    <label for="date">Tanggal</label>
+    <input id="date" type="date">
+    <div class="row">
+      <button id="csvDay">CSV tanggal ini</button>
+      <button id="csvAll">CSV semua hadir</button>
+    </div>
+    <h2 id="presentTitle" style="margin-top:16px"></h2>
+    <div id="present"></div>
+    <h2 id="absentTitle"></h2>
+    <div id="absent"></div>
+  </section>
+
+  <section id="v-settings" hidden>
+    <h1>Pengaturan</h1>
+    <div class="card"><button class="full" id="themeBtn">Ganti mode terang / gelap</button></div>
+    <div class="card">
+      <h2>Cadangan data</h2>
+      <p class="sub">Data hanya ada di browser HP ini. Ekspor secara rutin.</p>
+      <button class="full primary" id="exportBtn">Ekspor JSON</button>
+      <button class="full" id="importBtn">Impor JSON</button>
+      <input type="file" id="file" accept=".json,application/json" hidden>
+    </div>
+  </section>
+</main>
+
+<nav>
+  <button data-v="scan" class="on">📷<br>Scan</button>
+  <button data-v="members">👥<br>Anggota</button>
+  <button data-v="report">📋<br>Rekap</button>
+  <button data-v="settings">⚙️<br>Atur</button>
+</nav>
+
+<dialog id="formDlg">
+  <h2 id="formTitle"></h2>
+  <form id="memberForm">
+    <label for="mName">Nama</label><input id="mName" maxlength="60" required>
+    <label for="mId">Nomor ID (huruf, angka, - atau titik)</label>
+    <input id="mId" maxlength="16" autocapitalize="characters" autocomplete="off" required>
+    <label for="mGroup">Kelas / divisi</label><input id="mGroup" maxlength="40" required>
+    <button class="full primary">Simpan</button>
+    <button type="button" class="full" id="formClose">Batal</button>
+  </form>
+</dialog>
+
+<dialog id="codeDlg">
+  <canvas id="canvas"></canvas>
+  <button class="full primary" id="download">Unduh PNG</button>
+  <button class="full" id="printOne">Cetak</button>
+  <button class="full" id="codeClose">Tutup</button>
+</dialog>
+
+<div id="toast" role="alert"></div>
+<div id="printArea"></div>
+
+<script>
+(function(){
+"use strict";
+var KEY="absensi.v1", THEME="absensi.theme";
+var $=function(id){return document.getElementById(id)};
+
+// Pola Code 39: 9 elemen (batang, spasi, ...), 1 = lebar
+var CHARS="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-.*";
+var PATTERNS=("000110100 100100001 001100001 101100000 000110001 100110000 001110000 000100101 100100100 001100100 "+
+"100001001 001001001 101001000 000011001 100011000 001011000 000001101 100001100 001001100 000011100 "+
+"100000011 001000011 101000010 000010011 100010010 001010010 000000111 100000110 001000110 000010110 "+
+"110000001 011000001 111000000 010010001 110010000 011010000 010000101 110000100 010010100").split(" ");
+
+var locked=false, data=load(), editing=null, current=null;
+
+/* ---------- Data ---------- */
+function validId(s){return /^[0-9A-Z.\-]{1,16}$/.test(s)}
+function clean(d){
+  if(!d||!Array.isArray(d.members)||!Array.isArray(d.records)) throw new Error("format");
+  var ids={}, keys={};
+  var members=d.members.map(function(m){
+    var o={key:String(m.key),id:String(m.id).toUpperCase(),name:String(m.name),group:String(m.group)};
+    if(!m.key||!validId(o.id)||ids[o.id]||keys[o.key]) throw new Error("anggota");
+    ids[o.id]=keys[o.key]=true; return o;
+  });
+  var records=d.records.map(function(r){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(r.date)) throw new Error("rekap");
+    return {key:String(r.key),id:String(r.id),name:String(r.name),group:String(r.group),date:r.date,time:String(r.time)};
+  });
+  return {members:members,records:records};
+}
+function load(){
+  var raw=null;
+  try{raw=localStorage.getItem(KEY); if(raw) return clean(JSON.parse(raw))}
+  catch(e){if(raw) locked=true}
+  return {members:[],records:[]};
+}
+function save(next){
+  if(locked){toast("Data lama rusak, tidak ditimpa. Ekspor dulu di menu Atur.");return false}
+  try{localStorage.setItem(KEY,JSON.stringify(next))}
+  catch(e){toast("Gagal menyimpan. Penyimpanan penuh atau diblokir.");return false}
+  data=next; render(); return true;
+}
+function copy(){return JSON.parse(JSON.stringify(data))}
+function pad(n){return ("0"+n).slice(-2)}
+function dayOf(d){return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())}
+
+/* ---------- Tampilan umum ---------- */
+function el(tag,text,cls){var e=document.createElement(tag); if(text!=null)e.textContent=text; if(cls)e.className=cls; return e}
+function btn(text,cls,fn){var b=el("button",text,cls); b.type="button"; b.onclick=fn; return b}
+var toastTimer;
+function toast(msg){
+  var t=$("toast"); t.textContent=msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer=setTimeout(function(){t.classList.remove("show")},2500);
+}
+
+/* ---------- Bunyi ---------- */
+var audio;
+function unlockAudio(){
+  try{
+    audio=audio||new (window.AudioContext||window.webkitAudioContext)();
+    if(audio.state==="suspended") audio.resume();
+  }catch(e){}
+}
+function beep(ok){
+  unlockAudio();
+  if(navigator.vibrate) navigator.vibrate(ok?100:[150,80,150]);
+  if(!audio) return;
+  (ok?[880,1320]:[220,180]).forEach(function(f,i){
+    var o=audio.createOscillator(), g=audio.createGain(), t=audio.currentTime+i*.16;
+    o.frequency.value=f; o.type=ok?"sine":"square"; g.gain.value=.25;
+    o.connect(g); g.connect(audio.destination); o.start(t); o.stop(t+.14);
+  });
+}
+
+/* ---------- Absen ---------- */
+function report(ok,msg){
+  var r=$("result"); r.textContent=msg; r.className=ok?"ok":"bad";
+  beep(ok); toast(msg);
+}
+function attend(raw){
+  var id=String(raw).trim().toUpperCase();
+  var m=data.members.filter(function(x){return x.id===id})[0];
+  if(!m){report(false,"Gagal: ID "+id+" tidak terdaftar");return false}
+  var now=new Date(), date=dayOf(now);
+  var old=data.records.filter(function(r){return r.date===date&&(r.key===m.key||r.id===m.id)})[0];
+  if(old){report(false,"Ditolak: "+old.name+" sudah absen pukul "+old.time);return false}
+  var next=copy();
+  next.records.push({key:m.key,id:m.id,name:m.name,group:m.group,date:date,
+    time:pad(now.getHours())+":"+pad(now.getMinutes())+":"+pad(now.getSeconds())});
+  if(!save(next)){beep(false);return false}
+  report(true,"Berhasil: "+m.name+" ("+m.group+")");
+  return true;
+}
+$("manual").onsubmit=function(e){
+  e.preventDefault();
+  if(attend($("manualId").value)) $("manualId").value="";
+};
+
+/* ---------- Kamera ---------- */
+var stream=null, session=0, lastCode="", lastSeen=0;
+function stopCamera(){
+  session++;
+  if(stream) stream.getTracks().forEach(function(t){t.stop()});
+  stream=null; $("video").srcObject=null; $("cam").hidden=true;
+  $("camBtn").textContent="Mulai kamera"; $("camBtn").disabled=false;
+}
+async function startCamera(){
+  unlockAudio();
+  if(!("BarcodeDetector" in window)){report(false,"Browser ini belum mendukung scan. Pakai input manual.");return}
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){report(false,"Kamera perlu alamat HTTPS. Pakai input manual.");return}
+  var mine=++session;
+  $("camBtn").disabled=true;
+  try{
+    var formats=await BarcodeDetector.getSupportedFormats();
+    if(formats.indexOf("code_39")<0) throw new Error("format");
+    var s=await navigator.mediaDevices.getUserMedia({audio:false,
+      video:{facingMode:{ideal:"environment"},width:{ideal:1280},height:{ideal:720}}});
+    if(mine!==session){s.getTracks().forEach(function(t){t.stop()});return}
+    stream=s; $("cam").hidden=false; $("video").srcObject=s;
+    await $("video").play();
+    $("camBtn").textContent="Hentikan kamera"; $("camBtn").disabled=false;
+    scanLoop(new BarcodeDetector({formats:["code_39"]}),mine);
+  }catch(e){
+    if(mine!==session) return;
+    stopCamera();
+    report(false,e.name==="NotAllowedError"?"Izin kamera ditolak. Aktifkan di setelan situs.":"Scan tidak bisa dimulai. Pakai input manual.");
+  }
+}
+async function scanLoop(detector,mine){
+  if(mine!==session) return;
+  try{
+    var found=await detector.detect($("video"));
+    if(mine!==session) return;
+    if(found.length){
+      var code=found[0].rawValue, now=Date.now();
+      // Kartu yang masih di depan kamera tidak diproses berulang
+      if(code!==lastCode||now-lastSeen>3000){lastCode=code;attend(code)}
+      lastSeen=now;
+    }
+  }catch(e){}
+  setTimeout(function(){scanLoop(detector,mine)},200);
+}
+$("camBtn").onclick=function(){if(stream) stopCamera(); else startCamera()};
+document.addEventListener("visibilitychange",function(){if(document.hidden) stopCamera()});
+
+/* ---------- Barcode ---------- */
+function drawBarcode(canvas,m){
+  var text="*"+m.id+"*", N=3, W=8, quiet=40;
+  var charW=6*N+3*W; // 6 elemen sempit + 3 lebar
+  var width=quiet*2+text.length*charW+(text.length-1)*N;
+  canvas.width=Math.max(width,480); canvas.height=270;
+  var c=canvas.getContext("2d");
+  c.fillStyle="#fff"; c.fillRect(0,0,canvas.width,canvas.height);
+  c.fillStyle="#000";
+  var x=(canvas.width-width)/2+quiet;
+  for(var i=0;i<text.length;i++){
+    var p=PATTERNS[CHARS.indexOf(text[i])];
+    for(var j=0;j<9;j++){
+      var w=p[j]==="1"?W:N;
+      if(j%2===0) c.fillRect(x,20,w,150);
+      x+=w;
+    }
+    x+=N;
+  }
+  c.textAlign="center";
+  var max=canvas.width-30, mid=canvas.width/2;
+  c.font="bold 24px monospace"; c.fillText(m.id,mid,198,max);
+  c.font="bold 22px sans-serif"; c.fillText(m.name,mid,228,max);
+  c.font="18px sans-serif"; c.fillText(m.group,mid,254,max);
+}
+function printMembers(list){
+  var area=$("printArea"); area.textContent="";
+  var canvas=el("canvas"), waits=list.map(function(m){
+    drawBarcode(canvas,m);
+    var img=el("img"); img.alt=m.id; img.src=canvas.toDataURL("image/png"); area.appendChild(img);
+    return img.decode().catch(function(){});
+  });
+  Promise.all(waits).then(function(){window.print()});
+}
+$("download").onclick=function(){
+  var a=el("a"); a.href=$("canvas").toDataURL("image/png"); a.download="barcode-"+current.id+".png";
+  document.body.appendChild(a); a.click(); a.remove();
+};
+$("printOne").onclick=function(){printMembers([current])};
+$("printAll").onclick=function(){
+  if(!data.members.length){toast("Belum ada anggota");return}
+  printMembers(data.members);
+};
+$("codeClose").onclick=function(){$("codeDlg").close()};
+
+/* ---------- Anggota ---------- */
+function openForm(m){
+  editing=m?m.key:null;
+  $("formTitle").textContent=m?"Edit anggota":"Tambah anggota";
+  $("mName").value=m?m.name:""; $("mId").value=m?m.id:""; $("mGroup").value=m?m.group:"";
+  $("formDlg").showModal();
+}
+$("addBtn").onclick=function(){openForm(null)};
+$("formClose").onclick=function(){$("formDlg").close()};
+$("memberForm").onsubmit=function(e){
+  e.preventDefault();
+  var name=$("mName").value.trim(), id=$("mId").value.trim().toUpperCase(), group=$("mGroup").value.trim();
+  if(!name||!group){toast("Nama dan kelas wajib diisi");return}
+  if(!validId(id)){toast("ID hanya boleh huruf, angka, - dan titik");return}
+  if(data.members.some(function(m){return m.id===id&&m.key!==editing})){toast("Nomor ID sudah dipakai");return}
+  var next=copy();
+  var item={key:editing||Date.now().toString(36)+Math.random().toString(36).slice(2,7),id:id,name:name,group:group};
+  if(editing) next.members=next.members.map(function(m){return m.key===editing?item:m});
+  else next.members.push(item);
+  if(save(next)){$("formDlg").close();toast("Anggota disimpan")}
+};
+
+/* ---------- Daftar & rekap ---------- */
+function card(title,sub){
+  var c=el("div",null,"card");
+  c.appendChild(el("strong",title)); c.appendChild(el("div",sub,"sub"));
+  return c;
+}
+function byName(a,b){return a.name.localeCompare(b.name,"id")}
+function dayData(date){
+  var present=data.records.filter(function(r){return r.date===date}).sort(function(a,b){return a.time.localeCompare(b.time)});
+  var absent=data.members.filter(function(m){
+    return !present.some(function(r){return r.key===m.key||r.id===m.id});
+  }).sort(byName);
+  return {present:present,absent:absent};
+}
+function render(){
+  var today=dayOf(new Date());
+  $("today").textContent=new Date().toLocaleDateString("id-ID",{weekday:"long",day:"numeric",month:"long",year:"numeric"})+
+    " · Hadir "+dayData(today).present.length+" orang";
+
+  var q=$("find").value.trim().toLowerCase(), list=$("memberList");
+  list.textContent="";
+  data.members.slice().sort(byName).filter(function(m){
+    return (m.name+" "+m.id+" "+m.group).toLowerCase().indexOf(q)>=0;
+  }).forEach(function(m){
+    var c=card(m.name,m.id+" · "+m.group), row=el("div",null,"row");
+    row.appendChild(btn("Barcode","primary",function(){current=m;drawBarcode($("canvas"),m);$("codeDlg").showModal()}));
+    row.appendChild(btn("Edit","",function(){openForm(m)}));
+    row.appendChild(btn("Hapus","danger",function(){
+      if(!confirm("Hapus "+m.name+"? Riwayat kehadirannya tetap disimpan.")) return;
+      var next=copy(); next.members=next.members.filter(function(x){return x.key!==m.key}); save(next);
+    }));
+    c.appendChild(row); list.appendChild(c);
+  });
+  if(!list.children.length) list.appendChild(el("p","Tidak ada anggota.","sub"));
+
+  var date=$("date").value||today, d=dayData(date);
+  $("presentTitle").textContent="Hadir ("+d.present.length+")";
+  $("absentTitle").textContent="Belum hadir ("+d.absent.length+")";
+  $("present").textContent=""; $("absent").textContent="";
+  d.present.forEach(function(r){
+    var c=card(r.name,r.time+" · "+r.id+" · "+r.group);
+    c.appendChild(btn("Batalkan absen","danger full",function(){
+      if(!confirm("Batalkan absen "+r.name+" pada "+r.date+"?")) return;
+      var next=copy();
+      next.records=next.records.filter(function(x){return !(x.key===r.key&&x.date===r.date)});
+      if(save(next)) lastCode="";
+    }));
+    $("present").appendChild(c);
+  });
+  d.absent.forEach(function(m){$("absent").appendChild(card(m.name,m.id+" · "+m.group))});
+}
+$("find").oninput=render;
+$("date").value=dayOf(new Date());
+$("date").onchange=render;
+
+/* ---------- Ekspor & impor ---------- */
+function download(name,content,type){
+  var url=URL.createObjectURL(new Blob([content],{type:type})), a=el("a");
+  a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(function(){URL.revokeObjectURL(url)},10000);
+}
+function cell(v){
+  v=String(v);
+  if(/^[=+\-@\t\r]/.test(v)) v="'"+v; // cegah rumus berbahaya di Excel
+  return '"'+v.replace(/"/g,'""')+'"';
+}
+function csv(name,rows){
+  rows.unshift(["Tanggal","Jam","Nomor ID","Nama","Kelas/Divisi","Status"]);
+  download(name,"﻿"+rows.map(function(r){return r.map(cell).join(";")}).join("\r\n"),"text/csv;charset=utf-8");
+}
+function presentRow(r){return [r.date,r.time,r.id,r.name,r.group,"Hadir"]}
+$("csvDay").onclick=function(){
+  var date=$("date").value||dayOf(new Date()), d=dayData(date);
+  csv("absensi-"+date+".csv",d.present.map(presentRow).concat(d.absent.map(function(m){
+    return [date,"",m.id,m.name,m.group,"Belum hadir"];
+  })));
+};
+$("csvAll").onclick=function(){
+  csv("absensi-semua.csv",data.records.slice().sort(function(a,b){
+    return (a.date+a.time).localeCompare(b.date+b.time);
+  }).map(presentRow));
+};
+$("exportBtn").onclick=function(){
+  download("cadangan-absensi-"+dayOf(new Date())+".json",
+    locked?localStorage.getItem(KEY):JSON.stringify(data),"application/json");
+};
+$("importBtn").onclick=function(){$("file").click()};
+$("file").onchange=async function(){
+  var file=this.files[0]; this.value="";
+  if(!file) return;
+  var incoming;
+  try{incoming=clean(JSON.parse(await file.text()))}
+  catch(e){toast("File cadangan tidak valid");return}
+  if(!confirm("GANTI semua data sekarang dengan "+incoming.members.length+" anggota dan "+incoming.records.length+" catatan hadir dari file?")) return;
+  var was=locked; locked=false;
+  if(save(incoming)) toast("Impor berhasil"); else locked=was;
+};
+
+/* ---------- Navigasi & tema ---------- */
+document.querySelectorAll("nav button").forEach(function
