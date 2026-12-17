@@ -29,6 +29,8 @@ video{width:100%;border-radius:10px;background:#000;display:none;margin-top:8px;
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
 nav button{border:0;font-size:14px;color:var(--mut)}
 nav button.on{color:var(--pri)}
+dialog{margin:auto auto 0;width:100%;max-width:640px;border:0;border-radius:18px 18px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom));background:var(--card);color:var(--tx)}
+dialog::backdrop{background:#0008}
 #toast{position:fixed;left:16px;right:16px;top:12px;padding:14px;border-radius:12px;color:#fff;background:#157f4b;text-align:center;font-weight:600;display:none;z-index:9}
 #toast.err{background:#b3261e}
 .bc{background:#fff;color:#000;border-radius:10px;padding:10px;text-align:center;margin-bottom:10px;border:1px solid #ccc;break-inside:avoid}
@@ -43,8 +45,7 @@ nav button.on{color:var(--pri)}
 <section id="scan" class="on">
   <h1>Absensi <small id="tgl" style="font-size:13px;color:var(--mut)"></small></h1>
   <div class="card">
-    <select id="mode"><option value="masuk">Absen Masuk</option><option value="pulang">Absen Pulang</option></select>
-    <div class="row"><button class="pri" id="cam">Buka Kamera</button></div>
+    <button class="pri" id="cam">Buka Kamera</button>
     <video id="video" playsinline muted></video>
     <form id="manual" class="row"><input id="kode" placeholder="Atau ketik ID" autocapitalize="characters" autocomplete="off"><button style="width:90px">OK</button></form>
   </div>
@@ -87,6 +88,16 @@ nav button.on{color:var(--pri)}
 
 <div id="cetak"></div>
 
+<dialog id="pilihan">
+  <form method="dialog">
+    <h1 id="pNama" style="margin:0"></h1>
+    <small id="pInfo" style="color:var(--mut)"></small>
+    <div class="row"><button class="pri" value="masuk">Masuk</button><button class="pri" value="pulang">Pulang</button></div>
+    <div class="row"><button value="izin">Izin</button><button value="sakit">Sakit</button></div>
+    <div class="row"><button value="">Batal</button></div>
+  </form>
+</dialog>
+
 <nav>
   <button data-t="scan" class="on">Scan</button>
   <button data-t="anggota">Anggota</button>
@@ -128,12 +139,26 @@ function catat(raw){
   const id=raw.trim().toUpperCase();
   const a=db.anggota.find(x=>x.id===id);
   if(!a)return toast('ID tidak terdaftar: '+id,true);
-  const hari=db.absen[today()]||(db.absen[today()]={});
+  if($('pilihan').open)return;
+  $('pNama').textContent=a.nama;
+  $('pInfo').textContent=`${a.id} · ${a.kelas}`;
+  $('pilihan').returnValue='';
+  $('pilihan').onclose=()=>{if($('pilihan').returnValue)simpan(a,$('pilihan').returnValue)};
+  $('pilihan').showModal();
+  if(navigator.vibrate)navigator.vibrate(80);
+}
+
+function simpan(a,pilih){
+  const id=a.id,hari=db.absen[today()]||(db.absen[today()]={});
   const r=hari[id],jam=now();
-  if($('mode').value==='masuk'){
+  if(pilih==='masuk'){
     if(r&&r.masuk)return toast(`${a.nama} sudah absen masuk ${r.masuk}`,true);
     hari[id]={masuk:jam,pulang:'',status:jam>db.batas?'terlambat':'hadir'};
     toast(`${a.nama} masuk ${jam} (${hari[id].status})`);
+  }else if(pilih==='izin'||pilih==='sakit'){
+    if(r&&r.masuk)return toast(`${a.nama} sudah absen masuk ${r.masuk}`,true);
+    hari[id]={masuk:'',pulang:'',status:pilih};
+    toast(`${a.nama}: ${pilih}`);
   }else{
     if(!r||!r.masuk)return toast(`${a.nama} belum absen masuk`,true);
     if(r.pulang)return toast(`${a.nama} sudah absen pulang ${r.pulang}`,true);
@@ -181,7 +206,8 @@ $('cam').onclick=async()=>{
     const loop=async()=>{
       if(!stream)return;
       try{
-        const [h]=await det.detect(v);
+        if($('pilihan').open)waktu=Date.now();
+        const [h]=$('pilihan').open?[]:await det.detect(v);
         if(h){
           const t=Date.now();
           if(h.rawValue!==terakhir||t-waktu>4000){terakhir=h.rawValue;catat(h.rawValue)}
