@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Absensi Barcode</title>
+<style>
+:root{--bg:#f3f5f9;--card:#fff;--tx:#141a27;--mut:#667085;--line:#e4e7ee;--pri:#3457d5;--ok:#157f4b;--warn:#a35c00;--bad:#c0303b}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1118;--card:#171c27;--tx:#eef1f7;--mut:#98a2b3;--line:#2a3141;--pri:#6f8cff;--ok:#43c586;--warn:#f0ac4b;--bad:#ff7a84}}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:var(--bg);color:var(--tx);padding:16px 16px calc(92px + env(safe-area-inset-bottom));max-width:640px;margin:auto}
+h1{font-size:21px;margin-bottom:12px}
+section{display:none}section.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+input,select,button{font:inherit;font-size:16px;min-height:46px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--tx);padding:0 12px;width:100%}
+button{cursor:pointer;font-weight:600}
+button.pri{background:var(--pri);border-color:var(--pri);color:#fff}
+.row{display:flex;gap:8px;margin-top:8px}
+label{font-size:13px;color:var(--mut);display:block;margin:8px 0 4px}
+video{width:100%;border-radius:10px;background:#000;display:none;margin-top:8px;max-height:45vh;object-fit:cover}
+.item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+.item:last-child{border:0}
+.item small{color:var(--mut);display:block}
+.item button{width:auto;min-height:44px}
+.hadir{color:var(--ok)}.terlambat,.izin,.sakit{color:var(--warn)}.alpa{color:var(--bad)}
+.badge{font-weight:700;text-transform:capitalize;font-size:14px}
+.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;text-align:center;font-size:12px}
+.stats b{display:block;font-size:20px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+nav button{border:0;font-size:14px;color:var(--mut)}
+nav button.on{color:var(--pri)}
+#toast{position:fixed;left:16px;right:16px;top:12px;padding:14px;border-radius:12px;color:#fff;background:#157f4b;text-align:center;font-weight:600;display:none;z-index:9}
+#toast.err{background:#b3261e}
+.bc{background:#fff;color:#000;border-radius:10px;padding:10px;text-align:center;margin-bottom:10px;border:1px solid #ccc;break-inside:avoid}
+.bc svg{width:100%;height:70px;display:block}
+#cetak{display:none}
+@media print{body{background:#fff;padding:0}body>*:not(#cetak){display:none!important}#cetak{display:grid;grid-template-columns:1fr 1fr;gap:8px}}
+</style>
+</head>
+<body>
+<div id="toast"></div>
+
+<section id="scan" class="on">
+  <h1>Absensi <small id="tgl" style="font-size:13px;color:var(--mut)"></small></h1>
+  <div class="card">
+    <select id="mode"><option value="masuk">Absen Masuk</option><option value="pulang">Absen Pulang</option></select>
+    <div class="row"><button class="pri" id="cam">Buka Kamera</button></div>
+    <video id="video" playsinline muted></video>
+    <form id="manual" class="row"><input id="kode" placeholder="Atau ketik ID" autocapitalize="characters" autocomplete="off"><button style="width:90px">OK</button></form>
+  </div>
+  <div class="card" id="hariIni"></div>
+</section>
+
+<section id="anggota">
+  <h1>Data Anggota</h1>
+  <form class="card" id="tambah">
+    <input id="nama" placeholder="Nama lengkap" required>
+    <div class="row"><input id="kelas" placeholder="Kelas / divisi"><input id="idBaru" placeholder="ID (otomatis)" autocapitalize="characters" maxlength="10"></div>
+    <div class="row"><button class="pri">Tambah</button></div>
+  </form>
+  <div class="row" style="margin:0 0 12px"><button id="print">Cetak Semua Barcode</button></div>
+  <div class="card" id="daftar"></div>
+  <div id="preview"></div>
+</section>
+
+<section id="rekap">
+  <h1>Rekap</h1>
+  <div class="card">
+    <input type="date" id="pilih">
+    <div class="stats" id="stat" style="margin-top:12px"></div>
+  </div>
+  <div class="card" id="isiRekap"></div>
+</section>
+
+<section id="atur">
+  <h1>Pengaturan</h1>
+  <div class="card">
+    <label for="batas">Batas jam masuk (lewat = terlambat)</label>
+    <input type="time" id="batas">
+  </div>
+  <div class="card">
+    <div class="row" style="margin:0"><button id="csv">Ekspor CSV</button><button id="json">Backup JSON</button></div>
+    <label for="imp">Pulihkan dari backup JSON</label>
+    <input type="file" id="imp" accept=".json,application/json" style="padding:10px">
+  </div>
+</section>
+
+<div id="cetak"></div>
+
+<nav>
+  <button data-t="scan" class="on">Scan</button>
+  <button data-t="anggota">Anggota</button>
+  <button data-t="rekap">Rekap</button>
+  <button data-t="atur">Atur</button>
+</nav>
+
+<script>
+const $=id=>document.getElementById(id);
+const KEY='absensi-v1';
+let db={anggota:[],absen:{},batas:'07:00'};
+try{db=Object.assign(db,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){toast('Gagal menyimpan data',true)}};
+const pad=n=>String(n).padStart(2,'0');
+const today=()=>{const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`};
+const now=()=>{const d=new Date();return `${pad(d.getHours())}:${pad(d.getMinutes())}`};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+let tt;
+function toast(msg,err){
+  const t=$('toast');t.textContent=msg;t.className=err?'err':'';t.style.display='block';
+  clearTimeout(tt);tt=setTimeout(()=>t.style.display='none',2500);
+  if(navigator.vibrate)navigator.vibrate(err?[80,60,80]:120);
+}
+
+/* Code 39 */
+const C39={'0':'nnnwwnwnn','1':'wnnwnnnnw','2':'nnwwnnnnw','3':'wnwwnnnnn','4':'nnnwwnnnw','5':'wnnwwnnnn','6':'nnwwwnnnn','7':'nnnwnnwnw','8':'wnnwnnwnn','9':'nnwwnnwnn',A:'wnnnnwnnw',B:'nnwnnwnnw',C:'wnwnnwnnn',D:'nnnnwwnnw',E:'wnnnwwnnn',F:'nnwnwwnnn',G:'nnnnnwwnw',H:'wnnnnwwnn',I:'nnwnnwwnn',J:'nnnnwwwnn',K:'wnnnnnnww',L:'nnwnnnnww',M:'wnwnnnnwn',N:'nnnnwnnww',O:'wnnnwnnwn',P:'nnwnwnnwn',Q:'nnnnnnwww',R:'wnnnnnwwn',S:'nnwnnnwwn',T:'nnnnwnwwn',U:'wwnnnnnnw',V:'nwwnnnnnw',W:'wwwnnnnnn',X:'nwnnwnnnw',Y:'wwnnwnnnn',Z:'nwwnwnnnn','-':'nwnnnnwnw','*':'nwnnwnwnn'};
+function barcode(id){
+  let x=10,bars='';
+  for(const ch of '*'+id+'*'){
+    [...C39[ch]].forEach((w,i)=>{const lebar=w==='w'?3:1;if(i%2===0)bars+=`<rect x="${x}" width="${lebar}" height="50"/>`;x+=lebar});
+    x+=1;
+  }
+  return `<svg viewBox="0 0 ${x+9} 50" preserveAspectRatio="none">${bars}</svg>`;
+}
+const kartu=a=>`<div class="bc"><b>${esc(a.nama)}</b><div>${esc(a.kelas)}</div>${barcode(a.id)}<div>${a.id}</div></div>`;
+
+function catat(raw){
+  const id=raw.trim().toUpperCase();
+  const a=db.anggota.find(x=>x.id===id);
+  if(!a)return toast('ID tidak terdaftar: '+id,true);
+  const hari=db.absen[today()]||(db.absen[today()]={});
+  const r=hari[id],jam=now();
+  if($('mode').value==='masuk'){
+    if(r&&r.masuk)return toast(`${a.nama} sudah absen masuk ${r.masuk}`,true);
+    hari[id]={masuk:jam,pulang:'',status:jam>db.batas?'terlambat':'hadir'};
+    toast(`${a.nama} masuk ${jam} (${hari[id].status})`);
+  }else{
+    if(!r||!r.masuk)return toast(`${a.nama} belum absen masuk`,true);
+    if(r.pulang)return toast(`${a.nama} sudah absen pulang ${r.pulang}`,true);
+    r.pulang=jam;toast(`${a.nama} pulang ${jam}`);
+  }
+  save();render();
+}
+
+function render(){
+  $('tgl').textContent=new Date().toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long'});
+  const hari=db.absen[today()]||{};
+  const sudah=db.anggota.filter(a=>hari[a.id]);
+  $('hariIni').innerHTML=sudah.length?sudah.map(a=>baris(a,hari[a.id])).reverse().join(''):'<small>Belum ada absensi hari ini.</small>';
+  $('daftar').innerHTML=db.anggota.length?db.anggota.map(a=>`<div class="item"><div><b>${esc(a.nama)}</b><small>${a.id} · ${esc(a.kelas)}</small></div><div style="display:flex;gap:6px"><button data-lihat="${a.id}">Barcode</button><button data-hapus="${a.id}">Hapus</button></div></div>`).join(''):'<small>Belum ada anggota.</small>';
+  renderRekap();
+}
+const baris=(a,r)=>`<div class="item"><div><b>${esc(a.nama)}</b><small>Masuk ${r.masuk||'-'} · Pulang ${r.pulang||'-'}</small></div><span class="badge ${r.status}">${r.status}</span></div>`;
+
+function renderRekap(){
+  const tgl=$('pilih').value,hari=db.absen[tgl]||{};
+  const n={hadir:0,terlambat:0,izin:0,sakit:0,alpa:0};
+  db.anggota.forEach(a=>n[hari[a.id]?.status||'alpa']++);
+  $('stat').innerHTML=Object.entries(n).map(([k,v])=>`<div class="${k}"><b>${v}</b>${k}</div>`).join('');
+  $('isiRekap').innerHTML=db.anggota.map(a=>{
+    const r=hari[a.id],s=r?.status||'alpa';
+    return `<div class="item"><div><b>${esc(a.nama)}</b><small>Masuk ${r?.masuk||'-'} · Pulang ${r?.pulang||'-'}</small></div><select data-status="${a.id}" class="${s}" style="width:130px">${Object.keys(n).map(k=>`<option ${k===s?'selected':''}>${k}</option>`).join('')}</select></div>`;
+  }).join('')||'<small>Belum ada anggota.</small>';
+}
+
+/* Kamera */
+let stream=null,timer=null,terakhir='',waktu=0;
+function stopCam(){
+  clearTimeout(timer);stream?.getTracks().forEach(t=>t.stop());stream=null;
+  $('video').style.display='none';$('cam').textContent='Buka Kamera';
+}
+$('cam').onclick=async()=>{
+  if(stream)return stopCam();
+  if(!('BarcodeDetector' in window))return toast('Browser ini belum mendukung scan. Pakai Chrome Android.',true);
+  $('cam').disabled=true;
+  try{
+    const det=new BarcodeDetector({formats:['code_39']});
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280}}});
+    const v=$('video');v.srcObject=stream;v.style.display='block';await v.play();
+    $('cam').textContent='Tutup Kamera';
+    const loop=async()=>{
+      if(!stream)return;
+      try{
+        const [h]=await det.detect(v);
+        if(h){
+          const t=Date.now();
+          if(h.rawValue!==terakhir||t-waktu>4000){terakhir=h.rawValue;catat(h.rawValue)}
+          waktu=t;
+        }
+      }catch(e){}
+      if(stream)timer=setTimeout(loop,200);
+    };
+    loop();
+  }catch(e){stopCam();toast('Kamera gagal dibuka. Cek izin kamera.',true)}
+  finally{$('cam').disabled=false}
+};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCam();else render()});
+
+$('manual').onsubmit=e=>{e.preventDefault();if($('kode').value.trim())catat($('kode').value);$('kode').value=''};
+
+$('tambah').onsubmit=e=>{
+  e.preventDefault();
+  let id=$('idBaru').value.trim().toUpperCase();
+  if(!id){
+    const pakai=new Set([...db.anggota.map(a=>a.id),...Object.values(db.absen).flatMap(Object.keys)]);
+    let i=1;while(pakai.has('A'+String(i).padStart(3,'0')))i++;
+    id='A'+String(i).padStart(3,'0');
+  }
+  if(!/^[A-Z0-9-]{1,10}$/.test(id))return toast('ID hanya huruf, angka, atau -',true);
+  if(db.anggota.some(a=>a.id===id))return toast('ID sudah dipakai',true);
+  const nama=$('nama').value.trim();
+  if(!nama)return toast('Nama wajib diisi',true);
+  db.anggota.push({id,nama,kelas:$('kelas').value.trim()});
+  save();render();e.target.reset();toast('Anggota ditambahkan');
+};
+
+$('daftar').onclick=e=>{
+  const {lihat,hapus}=e.target.dataset;
+  if(lihat){$('preview').innerHTML=kartu(db.anggota.find(a=>a.id===lihat));$('preview').scrollIntoView({behavior:'smooth'})}
+  if(hapus&&confirm('Hapus anggota ini?')){db.anggota=db.anggota.filter(a=>a.id!==hapus);$('preview').innerHTML='';save();render()}
+};
+$('print').onclick=()=>{
+  if(!db.anggota.length)return toast('Belum ada anggota',true);
+  $('cetak').innerHTML=db.anggota.map(kartu).join('');window.print();
+};
+
+$('isiRekap').onchange=e=>{
+  const id=e.target.dataset.status,tgl=$('pilih').value,s=e.target.value;
+  if(!id||!tgl)return;
+  const hari=db.absen[tgl]||(db.absen[tgl]={});
+  if(s==='alpa')delete hari[id];
+  else{
+    const lama=hari[id]||{masuk:'',pulang:''};
+    const hadir=s==='hadir'||s==='terlambat';
+    hari[id]={masuk:hadir?lama.masuk:'',pulang:hadir?lama.pulang:'',status:s};
+  }
+  save();render();
+};
+$('pilih').value=today();$('pilih').onchange=renderRekap;
+$('batas').value=db.batas;$('batas').onchange=e=>{if(e.target.value){db.batas=e.target.value;save();toast('Disimpan')}};
+
+function unduh(nama,isi,tipe){
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([isi],{type:tipe}));a.download=nama;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+$('csv').onclick=()=>{
+  const q=v=>{let s=String(v??'');if(/^[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'};
+  const rows=[['Tanggal','ID','Nama','Kelas','Masuk','Pulang','Status']];
+  Object.keys(db.absen).sort().forEach(t=>{
+    if(!Object.keys(db.absen[t]).length)return;
+    db.anggota.forEach(a=>{const r=db.absen[t][a.id]||{status:'alpa'};rows.push([t,a.id,a.nama,a.kelas,r.masuk,r.pulang,r.status])});
+  });
+  unduh(`absensi-${today()}.csv`,'\ufeff'+rows.map(r=>r.map(q).join(',')).join('\r\n'),'text/csv');
+};
+$('json').onclick=()=>unduh(`backup-absensi-${today()}.json`,JSON.stringify(db),'application/json');
+$('imp').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    const d=JSON.parse(await f.text());
+    const ok=Array.isArray(d.anggota)&&d.anggota.every(a=>/^[A-Z0-9-]{1,10}$/.test(a.id)&&typeof a.nama==='string')
+      &&d.absen&&Object.values(d.absen).every(h=>Object.values(h).every(r=>['hadir','terlambat','izin','sakit'].includes(r.status)&&[r.masuk,r.pulang].every(j=>/^(\d\d:\d\d)?$/.test(j))));
+    if(!ok)throw 0;
+    if(confirm('Ganti semua data dengan isi backup?')){db={anggota:d.anggota,absen:d.absen,batas:/^\d\d:\d\d$/.test(d.batas)?d.batas:'07:00'};save();$('batas').value=db.batas;render();toast('Data dipulihkan')}
+  }catch(x){toast('File backup tidak valid',true)}
+  e.target.value='';
+};
+
+document.querySelector('nav').onclick=e=>{
+  const t=e.target.dataset.t;if(!t)return;
+  document.querySelectorAll('section,nav button').forEach(el=>el.classList.toggle('on',el.id===t||el.dataset.t===t));
+  if(t!=='scan')stopCam();
+  render();scrollTo(0,0);
+};
+render();
+</script>
+</body>
+</html>
